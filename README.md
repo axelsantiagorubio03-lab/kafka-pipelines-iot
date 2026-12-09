@@ -1,86 +1,35 @@
-# Kafka: pipelines de datos IoT
+# Pipelines de Datos en Tiempo Real con Apache Kafka, MongoDB y Spark
 
-Prácticas de Manejo Masivo de Datos con Apache Kafka, MongoDB y Spark Structured Streaming. El escenario es una red de sensores de un invernadero que envía temperaturas.
+Práctica de procesamiento de flujos de eventos en tiempo real simulando una red de sensores IoT de temperatura en un invernadero.
 
-## Requisitos
+## Requisitos e Infraestructura
+* **Apache Kafka (modo KRaft)** corriendo en `localhost:9092` (Topics: `telemetria-iot`, `telemetria-bruta`, `alertas-criticas`).
+* **MongoDB** corriendo en `localhost:27017` (Base de datos: `invernadero`).
+* **Python 3** con `kafka-python-ng`, `pymongo` y `pyspark==3.5.0`.
+* **Java 17** configurado para la ejecución de Spark Structured Streaming.
 
-- Java 17 o superior
-- Apache Kafka (modo KRaft) en `localhost:9092`
-- MongoDB en `localhost:27017`
-- Python 3 con las dependencias:
+---
 
-```bash
-pip install kafka-python-ng pymongo pyspark
-```
+## Estructura y Descripción de los Scripts
 
-## Estructura
+### Actividad 1: Enriquecimiento de Datos en Vuelo
+* `Actividad 1/productor_iot.py`: Simula 4 sensores IoT (`S-01` a `S-04`) enviando cada 2 segundos su identificador y una temperatura aleatoria (15°C – 38°C) al topic `telemetria-iot`.
+* `Actividad 1/consumidor_iot.py`: Lee los eventos desde `telemetria-iot`, los enriquece cruzando el `sensor_id` con su ubicación, responsable y marca de tiempo (`timestamp`), y almacena el documento resultante en la colección `telemetria_enriquecida` de MongoDB.
 
-```
-actividad1/
-  productor_iot.py
-  consumidor_iot.py
-actividad2/
-  productor_sensor.py
-  filtro_alertas.py
-  consumidor_mongodb.py
-  ver_alertas.py
-actividad3/
-  spark_conteo.py
-  spark_ventana.py
-```
+### Actividad 2: Pipeline Desacoplado de Filtrado de Alertas
+* `Actividad 2/productor_sensor.py`: Emite lecturas crudas de temperatura junto con su `timestamp` cada segundo hacia el topic `telemetria-bruta`.
+* `Actividad 2/filtro_alertas.py`: Actúa como consumidor y productor simultáneamente; lee de `telemetria-bruta`, descarta las lecturas normales y reenvía únicamente las críticas (`temperatura > 30°C`) al topic `alertas-criticas`.
+* `Actividad 2/consumidor_mongodb.py`: Escucha exclusivamente el topic `alertas-criticas` y persiste los eventos críticos en la colección `alertas_temperatura` de MongoDB.
 
-## Actividad 1: enriquecimiento de datos en vuelo
+### Actividad 3: Analítica en Tiempo Real con PySpark Structured Streaming
+* `Actividad 3/spark_conteo.py`: Se conecta en streaming al topic `alertas-criticas` y calcula el conteo acumulado de alertas generadas por cada sensor, mostrando los resultados en consola cada 5 segundos.
+* `Actividad 3/spark_ventana.py`: Procesa el flujo de `alertas-criticas` utilizando *watermarks* y ventanas deslizantes de 30 segundos (actualizadas cada 10 segundos) para calcular la temperatura media por sensor según la hora del evento.
 
-| Script | Qué hace |
-|---|---|
-| `productor_iot.py` | Cada 2 segundos envía al topic `telemetria-iot` un JSON con `sensor_id` (S-01 a S-04) y `temperatura` (15 a 38 ºC). |
-| `consumidor_iot.py` | Lee `telemetria-iot`, añade `ubicacion`, `responsable` (diccionario `sensores_info`) y `timestamp`, y guarda el documento en MongoDB (`invernadero.telemetria_enriquecida`). |
+---
 
-## Actividad 2: pipeline de dos topics
+## Ejecución Rápida (Demo en Vivo)
 
-```
-productor_sensor.py -> telemetria-bruta -> filtro_alertas.py -> alertas-criticas -> consumidor_mongodb.py -> MongoDB
-```
-
-| Script | Qué hace |
-|---|---|
-| `productor_sensor.py` | Cada segundo envía a `telemetria-bruta` un JSON con `sensor_id`, `temperatura` (15 a 38 ºC) y `timestamp`. |
-| `filtro_alertas.py` | Consume `telemetria-bruta` y re-publica en `alertas-criticas` solo los mensajes con temperatura > 30 ºC. El resto se descarta. |
-| `consumidor_mongodb.py` | Lee solo `alertas-criticas` e inserta cada mensaje en MongoDB (`invernadero.alertas_temperatura`). |
-| `ver_alertas.py` | Auxiliar: muestra el total de alertas guardadas y comprueba que ninguna tenga temperatura <= 30. |
-
-## Actividad 3: análisis con Spark Structured Streaming
-
-Ambos scripts leen el topic `alertas-criticas` (requiere el pipeline de la Actividad 2 en marcha) y eligen solos el conector de Kafka según la versión de PySpark instalada.
-
-| Script | Qué hace |
-|---|---|
-| `spark_conteo.py` | Cuenta en tiempo real las alertas por sensor (`outputMode("complete")`) y las imprime en consola cada 5 segundos. |
-| `spark_ventana.py` | Calcula la temperatura media por sensor con una ventana deslizante de 30 s que avanza cada 10 s, usando el timestamp del mensaje como tiempo del evento, con watermark de 30 s (`outputMode("update")`). |
-
-## Cómo ejecutar
-
-1. Arranca Kafka y crea los topics:
-
-```bash
-bin/kafka-topics.sh --create --topic telemetria-iot --bootstrap-server localhost:9092
-bin/kafka-topics.sh --create --topic telemetria-bruta --bootstrap-server localhost:9092
-bin/kafka-topics.sh --create --topic alertas-criticas --bootstrap-server localhost:9092
-```
-
-2. Arranca MongoDB.
-3. Ejecuta cada actividad en terminales separadas, primero los consumidores y después el productor:
-
-```bash
-# Actividad 1
-python consumidor_iot.py
-python productor_iot.py
-
-# Actividad 2
-python consumidor_mongodb.py
-python filtro_alertas.py
-python productor_sensor.py
-
-# Actividad 3 (con el pipeline de la Actividad 2 corriendo)
-python spark_conteo.py      # o spark_ventana.py
-```
+1. **Levantar servicios y crear topics:**
+   ```bash
+   docker compose up -d
+   docker start mongodb-clase
